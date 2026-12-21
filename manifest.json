@@ -1,15 +1,20 @@
 {
   "name": "J&G",
   "short_name": "J&G",
+  "description": "Comparteix les fotos i vídeos de J&G",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#ffffff",
+  "orientation": "portrait",
+  "background_color": "#f8f9fa",
   "theme_color": "#4faf79",
+  "lang": "ca",
   "icons": [
     {
-      "src": "sant jordi.jpeg",
+      "src": "icon.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     }
   ]
 }

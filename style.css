@@ -1,133 +1,190 @@
+/* ============================================================
+   J&G - ESTILS
+   ============================================================ */
+
+:root {
+  --verd: #4faf79;
+  --verd-fosc: #3d8f62;
+  --taronja: #ff9500;
+  --vermell: #ff3b30;
+  --fons: #f8f9fa;
+  --text: #2c3e50;
+  --gris: #e9ecef;
+  --card: #fff;
+  --radi: 14px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+* {
+  box-sizing: border-box;
+}
+
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   text-align: center;
-  padding: 20px;
-  background-color: #f8f9fa;
-  color: #333;
   margin: 0;
+  padding: 16px;
+  padding-top: max(16px, env(safe-area-inset-top));
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+  background: var(--fons);
+  color: #333;
+  -webkit-tap-highlight-color: transparent;
 }
+
+body.no-scroll {
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 h1 {
   font-size: 1.8rem;
-  color: #2c3e50;
-}
-.main-btn {
-  background-color: #4faf79;
-  color: white;
-  border: none;
-  padding: 14px 24px;
-  font-size: 1.1rem;
-  border-radius: 30px;
-  cursor: pointer;
-  margin: 8px 0;
-  box-shadow: 0 4px 10px rgba(0, 122, 255, 0.3);
-  display: inline-block;
-  width: 80%;
-  max-width: 300px;
-}
-.gallery-btn {
-  background-color: #4faf79;
-  box-shadow: 0 4px 10px rgba(52, 199, 89, 0.3);
-}
-.upload-all-btn {
-  background-color: #FF9500;
-  box-shadow: 0 4px 10px rgba(255, 149, 0, 0.3);
-}
-#iosInstructions {
-  background: #fff;
-  border: 1px solid #ddd;
-  padding: 15px;
-  border-radius: 12px;
-  text-align: left;
-  max-width: 400px;
-  margin: 15px auto;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.05);
-}
-#iosInstructions ol {
-  margin: 10px 0 0 20px;
-  padding: 0;
-}
-#iosInstructions li {
-  margin-bottom: 8px;
-}
-#pendingContainer {
-  background: #fff;
-  border: 2px dashed #4faf79;
-  padding: 15px;
-  border-radius: 12px;
-  max-width: 400px;
-  margin: 20px auto;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.05);
-  display: none;
-}
-#pendingPreview {
-  display: flex;
-  gap: 10px;
-  overflow-x: auto;
-  padding: 10px 0;
-  justify-content: center;
-  flex-wrap: wrap;
-}
-.pending-thumb {
-  position: relative;
-  width: 70px;
-  height: 70px;
-}
-.pending-thumb img, .pending-thumb video {
-  width: 70px;
-  height: 70px;
-  object-fit: cover;
-  border-radius: 8px;
-}
-.remove-thumb {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  background: #ff3b30;
-  color: white;
-  border-radius: 50%;
-  width: 22px;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 14px;
-  cursor: pointer;
-  font-weight: bold;
-}
-.gallery {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
-  gap: 10px;
-  margin-top: 20px;
-  padding-bottom: 40px;
-}
-.gallery img, .gallery video {
-  width: 100%;
-  height: 100px;
-  object-fit: cover;
-  border-radius: 8px;
-  cursor: pointer;
-  box-shadow: 0 2px 5px rgba(0,0,0,0.1);
-}
-#status {
-  font-weight: bold;
-  color: #e67e22;
-  margin-top: 10px;
+  color: var(--text);
+  margin: 6px 0 12px;
 }
 
 /* ========================= */
-/* PESTANYES                  */
+/* BOTONS                    */
+/* ========================= */
+
+.main-btn {
+  background: var(--verd);
+  color: #fff;
+  border: none;
+  padding: 14px 22px;
+  font-size: 1.05rem;
+  font-weight: 600;
+  border-radius: 30px;
+  cursor: pointer;
+  box-shadow: 0 4px 10px rgba(79, 175, 121, 0.3);
+  width: 100%;
+  max-width: 320px;
+  transition: transform 0.1s;
+}
+
+.main-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.main-btn.secondary {
+  background: #fff;
+  color: var(--verd-fosc);
+  border: 2px solid var(--verd);
+  box-shadow: none;
+}
+
+.install-btn {
+  background: #5856d6;
+  box-shadow: 0 4px 10px rgba(88, 86, 214, 0.3);
+  margin-bottom: 12px;
+}
+
+.upload-all-btn {
+  background: var(--taronja);
+  box-shadow: 0 4px 10px rgba(255, 149, 0, 0.3);
+  margin-top: 8px;
+}
+
+.action-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+/* ========================= */
+/* TARGETES                  */
+/* ========================= */
+
+.card {
+  background: var(--card);
+  border: 1px solid #ddd;
+  border-radius: 12px;
+  padding: 14px;
+  max-width: 420px;
+  margin: 14px auto;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+}
+
+.ios-card {
+  text-align: left;
+}
+
+.ios-card summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ios-card ol {
+  margin: 8px 0 0 20px;
+  padding: 0;
+}
+
+.ios-card li {
+  margin-bottom: 6px;
+}
+
+.ios-card svg {
+  vertical-align: middle;
+}
+
+/* ========================= */
+/* NOM                       */
+/* ========================= */
+
+.name-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 320px;
+  margin: 8px auto 0;
+  text-align: left;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.name-field small {
+  font-weight: 400;
+  color: #888;
+}
+
+.name-field input {
+  font-size: 16px; /* evita el zoom automàtic d'iOS */
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid #ccc;
+  background: #fff;
+}
+
+.name-field input:focus {
+  outline: 2px solid var(--verd);
+  border-color: transparent;
+}
+
+/* ========================= */
+/* PESTANYES                 */
 /* ========================= */
 
 .tabs {
   display: flex;
   max-width: 500px;
-  margin: 20px auto;
-  background: #e9ecef;
-  border-radius: 14px;
+  margin: 12px auto 16px;
+  background: var(--gris);
+  border-radius: var(--radi);
   padding: 4px;
   position: sticky;
-  top: 10px;
+  top: max(8px, env(safe-area-inset-top));
   z-index: 100;
 }
 
@@ -144,15 +201,21 @@ h1 {
 }
 
 .tab-btn.active {
-  background: white;
+  background: #fff;
   color: #222;
-  box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
 }
 
-
-/* ========================= */
-/* CONTINGUT PESTANYES       */
-/* ========================= */
+.badge {
+  display: inline-block;
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 11px;
+  background: var(--verd);
+  color: #fff;
+  font-size: 0.75rem;
+  vertical-align: middle;
+}
 
 .tab-content {
   display: none;
@@ -164,9 +227,222 @@ h1 {
   display: block;
 }
 
+/* ========================= */
+/* CÀMERA                    */
+/* ========================= */
+
+.camera-panel {
+  margin: 16px auto 20px;
+  max-width: 520px;
+  padding: 12px;
+  background: #111;
+  border-radius: 18px;
+}
+
+.camera-preview-wrap {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #000;
+  aspect-ratio: 3 / 4;
+  max-height: 65vh;
+}
+
+.camera-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
+}
+
+.camera-video.mirror {
+  transform: scaleX(-1);
+}
+
+.camera-flash {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.camera-flash.on {
+  animation: flash 0.25s ease-out;
+}
+
+@keyframes flash {
+  from { opacity: 0.85; }
+  to { opacity: 0; }
+}
+
+.camera-message {
+  position: absolute;
+  inset: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 0.95rem;
+  line-height: 1.4;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.75);
+  border-radius: 12px;
+}
+
+.shot-counter {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.85rem;
+  padding: 4px 10px;
+  border-radius: 12px;
+}
+
+.camera-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  margin-top: 14px;
+}
+
+.shutter-btn {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  border: 5px solid #fff;
+  background: transparent;
+  padding: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.shutter-inner {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--vermell);
+  transition: transform 0.1s;
+}
+
+.shutter-btn:active .shutter-inner {
+  transform: scale(0.85);
+}
+
+.cam-round-btn {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 1.3rem;
+  cursor: pointer;
+}
+
+.camera-hint {
+  color: rgba(255, 255, 255, 0.75);
+  margin: 10px 0 2px;
+  font-size: 0.85rem;
+}
 
 /* ========================= */
-/* CAPÇALERA GALERIA         */
+/* PENDENTS                  */
+/* ========================= */
+
+.pending {
+  border: 2px dashed var(--verd);
+}
+
+.pending h3 {
+  margin: 0 0 8px;
+  font-size: 1.1rem;
+  color: var(--verd-fosc);
+}
+
+.pending-preview {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  padding: 8px 0;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.pending-thumb {
+  position: relative;
+  width: 72px;
+  height: 72px;
+}
+
+.pending-thumb img,
+.pending-thumb video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 8px;
+  background: var(--gris);
+}
+
+.pending-thumb.error img,
+.pending-thumb.error video {
+  outline: 3px solid var(--vermell);
+}
+
+.pending-thumb .tag-video {
+  position: absolute;
+  bottom: 4px;
+  left: 4px;
+  font-size: 0.7rem;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  border-radius: 6px;
+  padding: 1px 5px;
+}
+
+.remove-thumb {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  background: var(--vermell);
+  color: #fff;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.progress {
+  height: 10px;
+  background: var(--gris);
+  border-radius: 5px;
+  overflow: hidden;
+  margin: 8px 0;
+}
+
+.progress-bar {
+  height: 100%;
+  width: 0;
+  background: var(--verd);
+  transition: width 0.3s;
+}
+
+/* ========================= */
+/* GALERIA                   */
 /* ========================= */
 
 .gallery-header {
@@ -174,7 +450,7 @@ h1 {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-top: 20px;
+  margin-top: 8px;
 }
 
 .gallery-header h2 {
@@ -184,7 +460,7 @@ h1 {
 
 .refresh-btn {
   border: none;
-  background: #e9ecef;
+  background: var(--gris);
   padding: 9px 14px;
   border-radius: 20px;
   font-size: 0.9rem;
@@ -195,39 +471,203 @@ h1 {
   transform: scale(0.96);
 }
 
-
-/* ========================= */
-/* GALERIA                   */
-/* ========================= */
-
 .gallery {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-  margin-top: 20px;
+  gap: 5px;
+  margin-top: 16px;
   padding-bottom: 40px;
 }
 
-.gallery img,
-.gallery video {
-  width: 100%;
-  aspect-ratio: 1 / 1;
-  height: auto;
-  object-fit: cover;
-  border-radius: 6px;
-  cursor: pointer;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.12);
+.gallery .empty {
+  grid-column: 1 / -1;
+  color: #777;
 }
 
+.gallery-item {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--gris);
+  cursor: pointer;
+}
+
+.gallery-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gallery-item .play-badge {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.8rem;
+  color: #fff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
 
 /* ========================= */
-/* MÒBIL                    */
+/* ESTAT (TOAST)             */
+/* ========================= */
+
+.status {
+  position: fixed;
+  left: 50%;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  transform: translate(-50%, 30px);
+  max-width: calc(100% - 32px);
+  width: max-content;
+  margin: 0;
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: #222;
+  color: #fff;
+  font-weight: 600;
+  font-size: 0.95rem;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s, transform 0.25s;
+  z-index: 2000;
+}
+
+.status.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.status.error {
+  background: var(--vermell);
+}
+
+.status.ok {
+  background: var(--verd-fosc);
+}
+
+/* ========================= */
+/* MODAL                     */
+/* ========================= */
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(0, 0, 0, 0.96);
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  padding-top: max(12px, env(safe-area-inset-top));
+}
+
+.modal-btn {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  border: none;
+  padding: 9px 14px;
+  border-radius: 20px;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.modal-close {
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  font-size: 1.2rem;
+  border-radius: 50%;
+}
+
+.modal-counter {
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 0.9rem;
+}
+
+.modal-stage {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 0 8px;
+  touch-action: pan-y;
+}
+
+.modal-stage img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.modal-stage iframe {
+  width: 100%;
+  max-width: 900px;
+  height: 100%;
+  max-height: 80vh;
+  border: none;
+  border-radius: 6px;
+  background: #000;
+}
+
+.modal-caption {
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 0.9rem;
+  margin: 10px 16px;
+  padding-bottom: env(safe-area-inset-bottom);
+  min-height: 1.2em;
+}
+
+.nav-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  border: none;
+  font-size: 1.6rem;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.nav-btn.prev { left: 8px; }
+.nav-btn.next { right: 8px; }
+
+/* Al mòbil es navega lliscant: amaguem les fletxes */
+@media (pointer: coarse) {
+  .nav-btn {
+    display: none;
+  }
+}
+
+/* ========================= */
+/* MÒBIL                     */
 /* ========================= */
 
 @media (max-width: 400px) {
-
   body {
-    padding: 12px;
+    padding-left: 12px;
+    padding-right: 12px;
   }
 
   h1 {
@@ -235,7 +675,11 @@ h1 {
   }
 
   .gallery {
-    gap: 4px;
+    gap: 3px;
   }
 
+  .camera-panel {
+    margin-left: -6px;
+    margin-right: -6px;
+  }
 }
