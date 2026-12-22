@@ -9,7 +9,7 @@
 // ============================================================
 
 // ID de la carpeta: és el tros de la URL de Drive després de /folders/
-const FOLDER_ID = 'POSA_AQUI_L_ID_DE_LA_CARPETA';
+const FOLDER_ID = '1IyNGdirAW1ZMoR50Ap0AbDG7yEAe4_67';
 
 const CACHE_KEY = 'jg_files';
 const CACHE_SECONDS = 20;
