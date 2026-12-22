@@ -69,10 +69,18 @@
        ============================================================ -->
   <section id="photosTab" class="tab-content active">
 
-    <label class="name-field">
+    <p id="testBanner" class="test-banner" hidden>🧪 Mode prova: sense límit de dates</p>
+    <div id="dateNotice" class="card notice" hidden></div>
+
+    <label id="authorField" class="name-field">
       <span>El teu nom <small>per entrar al rànquing 🏆</small></span>
-      <input id="authorInput" type="text" maxlength="40" placeholder="Ex: Tieta Montse" autocomplete="name">
+      <input id="authorInput" type="text" maxlength="40" placeholder="Ex: Tieta Montse" autocomplete="name" enterkeyhint="done">
     </label>
+
+    <p id="authorSaved" class="author-saved" hidden>
+      Hola, <b id="authorName"></b> 👋
+      <button type="button" id="authorEdit" class="link-btn inline">canviar</button>
+    </p>
 
     <div class="action-row">
       <button type="button" id="startCamBtn" class="main-btn">📷 Fer fotos</button>
@@ -86,6 +94,7 @@
     <!-- CISTELLA DE FITXERS -->
     <div id="pendingContainer" class="card pending" hidden>
       <h3>Llestos per pujar (<span id="pendingCount">0</span>)</h3>
+      <p id="pendingNote" class="pending-note" hidden></p>
       <div id="pendingPreview" class="pending-preview"></div>
 
       <div id="progressWrap" class="progress" hidden>

@@ -709,3 +709,48 @@ h2, h3 {
   font-weight: 600;
   color: var(--taronja);
 }
+
+/* AVISOS DE DATES I CUA */
+
+.notice {
+  border: 2px solid var(--salvia);
+  line-height: 1.5;
+}
+
+.test-banner {
+  display: inline-block;
+  margin: 0 0 6px;
+  padding: 6px 12px;
+  border-radius: 20px;
+  background: #fde9c8;
+  color: #7a4b00;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.pending-note {
+  margin: 0 0 8px;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  color: var(--taronja);
+}
+
+.ranking-foot {
+  margin: 18px 0 0;
+  font-size: 0.8rem;
+  color: #6b6a5f;
+}
+
+/* NOM GUARDAT */
+
+.author-saved {
+  margin: 10px auto 0;
+  font-size: 1.05rem;
+}
+
+.link-btn.inline {
+  display: inline;
+  margin: 0 0 0 6px;
+  padding: 4px;
+  font-size: 0.9rem;
+}

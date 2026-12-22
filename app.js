@@ -6,12 +6,39 @@
 const SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbxbVElWq2BqMUS91KGNe5_nrcFI9hF6Z6Su0emRA9nx2bS_rQEqOZQTulEIGES-THM2TQ/exec';
 
+// ------------------------------------------------------------
+// DATES DEL CASAMENT (hora del mòbil). Mesos: 0 = gener … 4 = maig
+// ------------------------------------------------------------
+const CASAMENT = {
+  // Només es poden pujar fotos fetes en aquest interval
+  // (fins a les 8 del matí de l'endemà, per la festa)
+  fotoDes: new Date(2027, 4, 8, 0, 0),
+  fotoFins: new Date(2027, 4, 9, 8, 0),
+  // L'app deixa pujar fotos des del dia del casament fins al final de l'endemà
+  pujarDes: new Date(2027, 4, 8, 0, 0),
+  pujarFins: new Date(2027, 4, 10, 0, 0)
+};
+
+// Mode prova: obre l'app amb ?prova per saltar-te les dates (i ?prova=0 per treure'l)
+const MODE_PROVA = (() => {
+  try {
+    const p = new URLSearchParams(location.search).get('prova');
+    if (p === '0') localStorage.removeItem('jg_prova');
+    else if (p !== null) localStorage.setItem('jg_prova', '1');
+    return localStorage.getItem('jg_prova') === '1';
+  } catch (e) {
+    return /[?&]prova(?!=0)/.test(location.search);
+  }
+})();
+
 // Ajustos
 const MAX_IMG_SIDE = 2560;      // px del costat llarg en comprimir fotos
 const JPEG_QUALITY = 0.88;      // qualitat JPEG en comprimir
 const MAX_VIDEO_MB = 35;        // Apps Script no accepta peticions gaire més grans
-const UPLOAD_CONCURRENCY = 2;   // fitxers que es pugen alhora
-const AUTO_REFRESH_MS = 30000;  // refresc automàtic de la galeria i el rànquing
+const UPLOAD_CONCURRENCY = 2;   // fitxers que es pugen alhora des de cada mòbil
+const ESPERES_REINTENT = [2, 5, 10, 20, 40]; // segons entre reintents
+const AUTO_REFRESH_MS = 45000;  // refresc automàtic de la galeria i el rànquing
+const AUTO_RETRY_MS = 60000;    // cada quant es tornen a provar les pendents
 
 // ============================================================
 // ELEMENTS
@@ -23,6 +50,8 @@ const el = {
   installBtn: $('installBtn'),
   iosInstructions: $('iosInstructions'),
   authorInput: $('authorInput'),
+  testBanner: $('testBanner'),
+  dateNotice: $('dateNotice'),
 
   startCamBtn: $('startCamBtn'),
   startGalleryBtn: $('startGalleryBtn'),
@@ -32,6 +61,7 @@ const el = {
   pendingContainer: $('pendingContainer'),
   pendingPreview: $('pendingPreview'),
   pendingCount: $('pendingCount'),
+  pendingNote: $('pendingNote'),
   progressWrap: $('progressWrap'),
   progressBar: $('progressBar'),
   uploadAllBtn: $('uploadAllBtn'),
@@ -60,10 +90,13 @@ const el = {
 // ESTAT
 // ============================================================
 
-let pending = [];          // { id, file, url, error }
-let allFiles = [];         // fitxers de la galeria
+// { id, file, url, error, taken, hash, autor, auto, added }
+//   auto = la persona ja ha premut «Pujar»: si falla, es reintenta sola
+let pending = [];
+let allFiles = [];
 let currentIndex = 0;
 let uploading = false;
+let processant = 0;
 let refreshTimer = null;
 
 // ============================================================
@@ -80,9 +113,11 @@ function setStatus(message, opts) {
   el.status.className = 'status ' + type + (message ? ' visible' : '');
 
   if (message && !persist) {
-    statusTimer = setTimeout(() => el.status.classList.remove('visible'), 4000);
+    statusTimer = setTimeout(() => el.status.classList.remove('visible'), 5000);
   }
 }
+
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function pad(n) {
   return String(n).padStart(2, '0');
@@ -127,7 +162,6 @@ const esIOS =
   /iphone|ipad|ipod/i.test(navigator.userAgent) ||
   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
-// Clau per agrupar noms al rànquing: "Tieta Montse" = "tieta montse " = "Tíeta Montse"
 function claunom(nom) {
   return (nom || '')
     .trim()
@@ -137,24 +171,319 @@ function claunom(nom) {
 }
 
 // ============================================================
+// FINESTRA DE DATES
+// ============================================================
+
+function estatFinestra() {
+  if (MODE_PROVA) return 'prova';
+  const ara = Date.now();
+  if (ara < CASAMENT.pujarDes.getTime()) return 'abans';
+  if (ara >= CASAMENT.pujarFins.getTime()) return 'tancat';
+  return 'obert';
+}
+
+function fotoDelCasament(ms) {
+  return ms >= CASAMENT.fotoDes.getTime() && ms < CASAMENT.fotoFins.getTime();
+}
+
+function aplicarFinestra() {
+  const estat = estatFinestra();
+  el.testBanner.hidden = estat !== 'prova';
+
+  const tancada = estat === 'abans' || estat === 'tancat';
+  el.startCamBtn.disabled = tancada || uploading;
+  el.startGalleryBtn.disabled = tancada || uploading;
+
+  if (estat === 'abans') {
+    el.dateNotice.innerHTML =
+      '<b>Ens veiem el 8 de maig! 💍</b><br>El dia del casament aquí podreu fer i pujar les fotos.';
+    el.dateNotice.hidden = false;
+  } else if (estat === 'tancat') {
+    el.dateNotice.innerHTML =
+      '<b>Ja s’ha tancat la pujada de fotos.</b><br>Moltes gràcies per tots els records! 💚';
+    el.dateNotice.hidden = false;
+  } else {
+    el.dateNotice.hidden = true;
+  }
+}
+
+// ============================================================
+// DATA DE LA FOTO (EXIF) I DEL VÍDEO (mvhd)
+// ============================================================
+
+async function dataExif(file) {
+  const buf = await file.slice(0, 256 * 1024).arrayBuffer();
+  const v = new DataView(buf);
+  if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return null;
+
+  let off = 2;
+  while (off + 4 < v.byteLength) {
+    const marker = v.getUint16(off);
+    if (marker === 0xFFDA) break;
+    const mida = v.getUint16(off + 2);
+
+    if (marker === 0xFFE1 && v.getUint32(off + 4) === 0x45786966) { // "Exif"
+      const tiff = off + 10;
+      const little = v.getUint16(tiff) === 0x4949;
+      const u16 = (o) => v.getUint16(o, little);
+      const u32 = (o) => v.getUint32(o, little);
+
+      const llegirText = (entry) => {
+        const n = u32(entry + 4);
+        const o = n > 4 ? tiff + u32(entry + 8) : entry + 8;
+        let s = '';
+        for (let i = 0; i < n - 1 && o + i < v.byteLength; i++) s += String.fromCharCode(v.getUint8(o + i));
+        return s;
+      };
+
+      const llegirIFD = (ifd) => {
+        const tags = {};
+        if (ifd + 2 > v.byteLength) return tags;
+        const n = u16(ifd);
+        for (let i = 0; i < n; i++) {
+          const e = ifd + 2 + i * 12;
+          if (e + 12 > v.byteLength) break;
+          tags[u16(e)] = e;
+        }
+        return tags;
+      };
+
+      const ifd0 = llegirIFD(tiff + u32(tiff + 4));
+      let text = null;
+      if (ifd0[0x8769]) {
+        const exif = llegirIFD(tiff + u32(ifd0[0x8769] + 8));
+        if (exif[0x9003]) text = llegirText(exif[0x9003]);
+        else if (exif[0x9004]) text = llegirText(exif[0x9004]);
+      }
+      if (!text && ifd0[0x0132]) text = llegirText(ifd0[0x0132]);
+
+      const m = text && text.match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})/);
+      if (m) {
+        const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+        if (!isNaN(d)) return d.getTime();
+      }
+      return null;
+    }
+    off += 2 + mida;
+  }
+  return null;
+}
+
+async function dataVideo(file) {
+  const MIDA = 4 * 1024 * 1024;
+  const trossos = [file.slice(0, MIDA)];
+  if (file.size > MIDA) trossos.push(file.slice(Math.max(MIDA, file.size - MIDA)));
+
+  for (const tros of trossos) {
+    const v = new DataView(await tros.arrayBuffer());
+    for (let i = 4; i + 20 < v.byteLength; i++) {
+      if (v.getUint32(i) !== 0x6D766864) continue; // "mvhd"
+      const versio = v.getUint8(i + 4);
+      const segons = versio === 1
+        ? v.getUint32(i + 8) * 4294967296 + v.getUint32(i + 12)
+        : v.getUint32(i + 8);
+      if (!segons) return null;
+      const ms = (segons - 2082844800) * 1000; // des de 1904 (UTC)
+      const any = new Date(ms).getFullYear();
+      return any > 2000 && any < 2100 ? ms : null;
+    }
+  }
+  return null;
+}
+
+async function dataPresa(file) {
+  try {
+    const t = esImatge(file) ? await dataExif(file) : esVideo(file) ? await dataVideo(file) : null;
+    if (t) return t;
+  } catch (e) {
+    console.warn('No s’ha pogut llegir la data:', e);
+  }
+  return file.lastModified || Date.now();
+}
+
+function hex(buffer) {
+  return Array.from(new Uint8Array(buffer)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// ============================================================
+// CUA PERSISTENT (IndexedDB): les fotos no es perden si es tanca
+// l'app o es perd la cobertura
+// ============================================================
+
+const DB_NAME = 'jg';
+const DB_STORE = 'cua';
+let dbPromesa = null;
+
+function obrirDB() {
+  if (!('indexedDB' in window)) return Promise.reject(new Error('Sense IndexedDB'));
+  if (!dbPromesa) {
+    dbPromesa = new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(DB_STORE, { keyPath: 'id' });
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  return dbPromesa;
+}
+
+async function dbFer(mode, accio) {
+  const db = await obrirDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, mode);
+    const req = accio(tx.objectStore(DB_STORE));
+    tx.oncomplete = () => resolve(req && req.result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+function metaCua(item) {
+  return {
+    id: item.id,
+    name: item.file.name,
+    type: item.file.type,
+    taken: item.taken,
+    hash: item.hash,
+    autor: item.autor || '',
+    auto: !!item.auto,
+    added: item.added
+  };
+}
+
+// Guardem els bytes (ArrayBuffer), que és el que Safari desa millor
+async function cuaGuardar(item, buf) {
+  try {
+    const dades = buf || await item.file.arrayBuffer();
+    await dbFer('readwrite', (st) => st.put({ ...metaCua(item), buf: dades }));
+  } catch (e) {
+    console.warn('No s’ha pogut guardar a la cua:', e);
+  }
+}
+
+async function cuaActualitzar(item) {
+  try {
+    const fila = await dbFer('readonly', (st) => st.get(item.id));
+    if (fila) await dbFer('readwrite', (st) => st.put({ ...fila, ...metaCua(item) }));
+  } catch (e) { /* res */ }
+}
+
+function cuaEsborrar(id) {
+  return dbFer('readwrite', (st) => st.delete(id)).catch(() => {});
+}
+
+async function cuaRecuperar() {
+  try {
+    const files = (await dbFer('readonly', (st) => st.getAll())) || [];
+    files.sort((a, b) => a.added - b.added);
+
+    files.forEach((f) => {
+      if (pending.some((p) => p.id === f.id)) return;
+      const file = new File([f.buf], f.name, { type: f.type });
+      pending.push({
+        id: f.id,
+        file,
+        url: URL.createObjectURL(file),
+        error: false,
+        taken: f.taken,
+        hash: f.hash,
+        autor: f.autor,
+        auto: f.auto,
+        added: f.added
+      });
+    });
+    return files.length;
+  } catch (e) {
+    return 0;
+  }
+}
+
+// ============================================================
 // NOM DE QUI PUJA (es recorda al mòbil)
 // ============================================================
 
+// Es guarda a dos llocs (localStorage i una galeta d'un any), perquè si
+// el navegador n'esborra un, encara quedi l'altre.
 const AUTHOR_KEY = 'jg_author';
+const authorField = $('authorField');
+const authorSaved = $('authorSaved');
+const authorName = $('authorName');
 
-try {
-  el.authorInput.value = localStorage.getItem(AUTHOR_KEY) || '';
-} catch (e) { /* sense localStorage */ }
+function llegirNomGuardat() {
+  let nom = '';
+  try { nom = localStorage.getItem(AUTHOR_KEY) || ''; } catch (e) { /* res */ }
+  if (!nom) {
+    const m = document.cookie.match(/(?:^|; )jg_author=([^;]*)/);
+    if (m) {
+      try { nom = decodeURIComponent(m[1]); } catch (e) { nom = ''; }
+    }
+  }
+  return nom.trim();
+}
 
-el.authorInput.addEventListener('input', () => {
-  el.authorInput.classList.remove('needed');
+function guardarNom(nom) {
   try {
-    localStorage.setItem(AUTHOR_KEY, el.authorInput.value.trim());
+    if (nom) localStorage.setItem(AUTHOR_KEY, nom);
+    else localStorage.removeItem(AUTHOR_KEY);
   } catch (e) { /* res */ }
-});
+  document.cookie = 'jg_author=' + encodeURIComponent(nom) +
+    '; max-age=' + (nom ? 60 * 60 * 24 * 400 : 0) + '; path=/; SameSite=Lax' +
+    (location.protocol === 'https:' ? '; Secure' : '');
+}
 
 function autorActual() {
   return el.authorInput.value.trim().replace(/\s+/g, ' ');
+}
+
+// Amb el nom ja posat, s'amaga el camp i només es veu «Hola, Laia · canviar»
+function mostrarNom() {
+  const nom = autorActual();
+  authorName.textContent = nom;
+  authorSaved.hidden = !nom;
+  authorField.hidden = !!nom;
+}
+
+function confirmarNom() {
+  const nom = autorActual();
+  el.authorInput.value = nom;
+  guardarNom(nom);
+  if (nom) {
+    mostrarNom();
+    mostrarRanquing();
+  }
+}
+
+el.authorInput.value = llegirNomGuardat();
+guardarNom(autorActual()); // refresca la galeta
+mostrarNom();
+
+el.authorInput.addEventListener('input', () => {
+  el.authorInput.classList.remove('needed');
+  guardarNom(autorActual());
+});
+
+el.authorInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    el.authorInput.blur();
+  }
+});
+
+el.authorInput.addEventListener('blur', confirmarNom);
+
+$('authorEdit').addEventListener('click', () => {
+  authorSaved.hidden = true;
+  authorField.hidden = false;
+  el.authorInput.focus();
+  el.authorInput.select();
+});
+
+function demanarNom() {
+  authorSaved.hidden = true;
+  authorField.hidden = false;
+  el.authorInput.classList.add('needed');
+  el.authorInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.authorInput.focus();
 }
 
 // ============================================================
@@ -166,14 +495,16 @@ el.startCamBtn.addEventListener('click', () => {
   el.cameraInput.click();
 });
 
-el.cameraInput.addEventListener('change', (event) => {
+el.cameraInput.addEventListener('change', async (event) => {
   const files = Array.from(event.target.files || []);
   el.cameraInput.value = '';
   if (!files.length) return;
 
-  afegirFitxers(files);
-  el.startCamBtn.textContent = '📷 Fer-ne una altra';
-  setStatus('Afegida ✅ Pots fer-ne tantes com vulguis.', { type: 'ok' });
+  const afegides = await afegirFitxers(files);
+  if (afegides) {
+    el.startCamBtn.textContent = '📷 Fer-ne una altra';
+    setStatus('Afegida ✅ Pots fer-ne tantes com vulguis.', { type: 'ok' });
+  }
 });
 
 el.startGalleryBtn.addEventListener('click', () => {
@@ -188,48 +519,100 @@ el.galleryInput.addEventListener('change', (event) => {
 });
 
 // ============================================================
-// CUA DE PENDENTS
+// AFEGIR A LA CUA (amb comprovació de data i de repetides)
 // ============================================================
 
-function afegirFitxers(files) {
+async function afegirFitxers(files) {
   let massaGrans = 0;
   let noValids = 0;
+  let foraDeData = 0;
+  let repetides = 0;
+  let afegides = 0;
 
-  files.forEach((original) => {
+  processant++;
+  el.uploadAllBtn.disabled = true;
+  if (files.length > 3) setStatus('Comprovant ' + files.length + ' fitxers…', { persist: true });
+
+  const hashesCua = new Set(pending.map((p) => p.hash).filter(Boolean));
+  const hashesPujats = new Set(allFiles.map((f) => f.hash).filter(Boolean));
+
+  for (const original of files) {
     const tipus = tipusDe(original);
 
     if (!tipus.startsWith('image/') && !tipus.startsWith('video/')) {
       noValids++;
-      return;
+      continue;
     }
 
     if (tipus.startsWith('video/') && original.size > MAX_VIDEO_MB * 1024 * 1024) {
       massaGrans++;
-      return;
+      continue;
     }
 
     const file = original.type
       ? original
       : new File([original], original.name, { type: tipus, lastModified: original.lastModified });
 
-    pending.push({
+    const taken = await dataPresa(file);
+    if (!MODE_PROVA && !fotoDelCasament(taken)) {
+      foraDeData++;
+      continue;
+    }
+
+    let buf = null;
+    let hash = '';
+    try {
+      buf = await file.arrayBuffer();
+      if (window.crypto && crypto.subtle) {
+        hash = hex(await crypto.subtle.digest('SHA-256', buf)).slice(0, 32);
+      }
+    } catch (e) {
+      console.warn('No s’ha pogut calcular el hash:', e);
+    }
+
+    if (hash && (hashesCua.has(hash) || hashesPujats.has(hash))) {
+      repetides++;
+      continue;
+    }
+    if (hash) hashesCua.add(hash);
+
+    const item = {
       id: idUnic(),
       file,
       url: URL.createObjectURL(file),
-      error: false
-    });
-  });
+      error: false,
+      taken,
+      hash,
+      autor: '',
+      auto: false,
+      added: Date.now()
+    };
+    pending.push(item);
+    afegides++;
+    await cuaGuardar(item, buf);
+  }
 
-  if (massaGrans) {
-    setStatus(
-      massaGrans + ' vídeo(s) superen els ' + MAX_VIDEO_MB + ' MB i no es poden pujar. Prova amb vídeos més curts.',
-      { type: 'error' }
-    );
-  } else if (noValids) {
-    setStatus('Només es poden pujar fotos i vídeos.', { type: 'error' });
+  processant--;
+  el.uploadAllBtn.disabled = uploading || processant > 0;
+
+  const avisos = [];
+  if (foraDeData) {
+    avisos.push(foraDeData === 1
+      ? '1 foto no és del dia del casament'
+      : foraDeData + ' fotos no són del dia del casament');
+  }
+  if (repetides) avisos.push(repetides + (repetides === 1 ? ' ja hi era' : ' ja hi eren'));
+  if (massaGrans) avisos.push(massaGrans + ' vídeo(s) de més de ' + MAX_VIDEO_MB + ' MB');
+  if (noValids) avisos.push(noValids + ' no són fotos ni vídeos');
+
+  if (avisos.length) {
+    setStatus(avisos.join(' · ') + '. No s’han afegit.', { type: 'error' });
+  } else if (files.length > 3) {
+    setStatus('');
   }
 
   mostrarPendents();
+  return afegides;
 }
 
 function treurePendent(id) {
@@ -237,16 +620,27 @@ function treurePendent(id) {
   if (i === -1) return;
   URL.revokeObjectURL(pending[i].url);
   pending.splice(i, 1);
+  cuaEsborrar(id);
 }
 
 function mostrarPendents() {
   el.pendingCount.textContent = pending.length;
   el.pendingContainer.hidden = pending.length === 0;
   el.uploadAllBtn.textContent = pending.some((p) => p.error)
-    ? '🔁 Tornar a provar'
+    ? '🔁 Tornar a provar ara'
     : '🚀 Pujar-ho tot a la galeria';
 
   if (pending.length === 0) el.startCamBtn.textContent = '📷 Fer fotos';
+
+  const esperant = pending.filter((p) => p.auto && p.error).length;
+  if (esperant && !uploading) {
+    el.pendingNote.textContent = navigator.onLine
+      ? '⏳ Es tornaran a provar soles d’aquí a una estona. No cal que facis res, però deixa l’app oberta.'
+      : '📶 Sense cobertura. Es pujaran soles quan tornis a tenir senyal (amb l’app oberta).';
+    el.pendingNote.hidden = false;
+  } else {
+    el.pendingNote.hidden = true;
+  }
 
   const frag = document.createDocumentFragment();
 
@@ -294,8 +688,6 @@ function mostrarPendents() {
 
 // ============================================================
 // DESAR AL MÒBIL
-// A l'iPhone obre el menú de compartir → «Desar N imatges» les posa
-// al carret. A Android es descarreguen i surten a la galeria.
 // ============================================================
 
 async function desarAlMobil() {
@@ -392,29 +784,62 @@ function convertirABase64(file) {
 }
 
 // ============================================================
-// PUJADA
-// El nom del fitxer és només la data i l'hora; el nom de la persona
-// es desa a part (descripció del fitxer a Drive) per al rànquing.
+// PUJADA (amb reintents automàtics)
 // ============================================================
 
-async function pujarUn(item, autor) {
-  const file = await prepararFitxer(item.file);
-  const base64 = await convertirABase64(file);
-  const nom = marcaTemps() + '.' + obtenirExtensio(file.name, file.type);
+class ErrorPujada extends Error {
+  constructor(missatge, reintentar) {
+    super(missatge);
+    this.reintentar = reintentar;
+  }
+}
 
-  const resposta = await fetch(SCRIPT_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ data: base64, type: file.type, name: nom, author: autor })
-  });
+async function enviar(cos) {
+  let resposta;
+  try {
+    resposta = await fetch(SCRIPT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: cos
+    });
+  } catch (e) {
+    throw new ErrorPujada('Sense connexió', true);
+  }
 
-  if (!resposta.ok) throw new Error('Error HTTP ' + resposta.status);
+  if (!resposta.ok) throw new ErrorPujada('Error HTTP ' + resposta.status, true);
 
   let dades = null;
-  try { dades = await resposta.json(); } catch (e) { /* resposta no JSON */ }
+  try { dades = await resposta.json(); } catch (e) { /* Google ha tornat una pàgina d'error */ }
 
-  if (dades && dades.ok === false) {
-    throw new Error(dades.error || 'Error del servidor');
+  if (!dades) throw new ErrorPujada('Resposta estranya del servidor', true);
+  if (dades.ok === false) throw new ErrorPujada(dades.error || 'Error del servidor', dades.retry !== false);
+  return dades;
+}
+
+async function pujarUn(item) {
+  const file = await prepararFitxer(item.file);
+  const base64 = await convertirABase64(file);
+
+  const cos = JSON.stringify({
+    data: base64,
+    type: file.type,
+    name: marcaTemps() + '.' + obtenirExtensio(file.name, file.type),
+    author: item.autor,
+    taken: item.taken,
+    hash: item.hash
+  });
+
+  for (let intent = 0; ; intent++) {
+    try {
+      return await enviar(cos);
+    } catch (e) {
+      const ultim = intent >= ESPERES_REINTENT.length;
+      if (!e.reintentar || ultim || !navigator.onLine) throw e;
+      // Si hi ha molta gent pujant alhora, esperem una mica (i no tots el mateix temps)
+      const ms = ESPERES_REINTENT[intent] * 1000 * (0.7 + Math.random() * 0.6);
+      setStatus('Hi ha molta gent pujant fotos… ho tornem a provar en ' + Math.round(ms / 1000) + ' s', { persist: true });
+      await esperar(ms);
+    }
   }
 }
 
@@ -422,32 +847,52 @@ function actualitzarProgres(fraccio) {
   el.progressBar.style.width = Math.round(fraccio * 100) + '%';
 }
 
-async function pujarFitxers() {
-  if (uploading || pending.length === 0) return;
+async function pujarFitxers(opts) {
+  const { auto = false } = opts || {};
+  if (uploading || processant > 0) return;
 
-  const autor = autorActual();
-  if (!autor) {
-    el.authorInput.classList.add('needed');
-    el.authorInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    el.authorInput.focus();
-    setStatus('Escriu el teu nom per entrar al rànquing 🏆', { type: 'error' });
-    return;
+  let cua;
+
+  if (auto) {
+    cua = pending.filter((p) => p.auto);
+    if (!cua.length || !navigator.onLine) return;
+  } else {
+    if (!pending.length) return;
+
+    const estat = estatFinestra();
+    if (estat === 'abans' || estat === 'tancat') {
+      setStatus(estat === 'abans' ? 'Encara no es poden pujar fotos.' : 'La pujada de fotos ja s’ha tancat.', { type: 'error' });
+      return;
+    }
+
+    const autor = autorActual();
+    if (!autor) {
+      demanarNom();
+      setStatus('Escriu el teu nom per entrar al rànquing 🏆', { type: 'error' });
+      return;
+    }
+
+    pending.forEach((p) => {
+      if (!p.autor) p.autor = autor;
+      p.auto = true;
+      cuaActualitzar(p);
+    });
+    cua = pending.slice();
   }
 
   uploading = true;
-  pending.forEach((p) => { p.error = false; });
+  cua.forEach((p) => { p.error = false; });
   mostrarPendents();
+  aplicarFinestra();
 
   el.uploadAllBtn.disabled = true;
   el.saveDeviceBtn.disabled = true;
-  el.startGalleryBtn.disabled = true;
-  el.startCamBtn.disabled = true;
   el.progressWrap.hidden = false;
   actualitzarProgres(0);
 
-  const cua = pending.slice();
   const total = cua.length;
   let fets = 0;
+  let repetides = 0;
   let errors = 0;
 
   setStatus('Pujant 0 de ' + total + '…', { persist: true });
@@ -456,16 +901,16 @@ async function pujarFitxers() {
     while (cua.length) {
       const item = cua.shift();
       try {
-        await pujarUn(item, autor);
+        const res = await pujarUn(item);
+        if (res && res.duplicate) repetides++; else fets++;
         treurePendent(item.id);
-        fets++;
       } catch (error) {
         console.error('Error pujant', item.file.name, error);
         item.error = true;
         errors++;
       }
-      actualitzarProgres((fets + errors) / total);
-      setStatus('Pujant ' + (fets + errors) + ' de ' + total + '…', { persist: true });
+      actualitzarProgres((fets + repetides + errors) / total);
+      setStatus('Pujant ' + (fets + repetides + errors) + ' de ' + total + '…', { persist: true });
       mostrarPendents();
     }
   }
@@ -476,16 +921,19 @@ async function pujarFitxers() {
   uploading = false;
   el.uploadAllBtn.disabled = false;
   el.saveDeviceBtn.disabled = false;
-  el.startGalleryBtn.disabled = false;
-  el.startCamBtn.disabled = false;
   el.progressWrap.hidden = true;
+  aplicarFinestra();
   mostrarPendents();
 
   if (errors === 0) {
-    setStatus('✅ ' + fets + ' pujades. Gràcies, ' + autor + '!', { type: 'ok' });
+    let msg = '✅ ' + fets + (fets === 1 ? ' pujada' : ' pujades') + '. Gràcies!';
+    if (repetides) msg += ' (' + repetides + ' ja hi eren)';
+    setStatus(msg, { type: 'ok' });
+  } else if (!navigator.onLine) {
+    setStatus('📶 Sense cobertura. Les fotos estan guardades i es pujaran soles quan tornis a tenir senyal.', { type: 'error', persist: true });
   } else {
     setStatus(
-      fets + ' pujades, ' + errors + ' amb error (marcades en vermell). Torna-ho a provar.',
+      fets + ' pujades, ' + errors + ' pendents. Es tornaran a provar soles d’aquí a una estona.',
       { type: 'error', persist: true }
     );
   }
@@ -493,7 +941,24 @@ async function pujarFitxers() {
   carregarGaleria({ silent: true });
 }
 
-el.uploadAllBtn.addEventListener('click', pujarFitxers);
+el.uploadAllBtn.addEventListener('click', () => pujarFitxers());
+
+// Reintents automàtics: quan torna la cobertura, quan es torna a l'app i cada minut
+function reintentarPendents() {
+  if (!uploading && navigator.onLine && pending.some((p) => p.auto)) {
+    pujarFitxers({ auto: true });
+  }
+}
+
+window.addEventListener('online', () => {
+  mostrarPendents();
+  setTimeout(reintentarPendents, 1500);
+});
+window.addEventListener('offline', mostrarPendents);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) setTimeout(reintentarPendents, 1000);
+});
+setInterval(reintentarPendents, AUTO_RETRY_MS);
 
 window.addEventListener('beforeunload', (e) => {
   if (uploading) {
@@ -520,6 +985,8 @@ function normalitzar(f) {
     name: f.name || '',
     type: f.type || f.mimeType || '',
     author: (f.author || '').trim(),
+    taken: Number(f.taken) || 0,
+    hash: f.hash || '',
     date
   };
 }
@@ -562,11 +1029,15 @@ async function carregarGaleria(opts) {
   el.refreshGalleryBtn.disabled = true;
 
   try {
-    const resposta = await fetch(SCRIPT_URL + '?action=getFiles&t=' + Date.now());
-    if (!resposta.ok) throw new Error('Error HTTP ' + resposta.status);
-
-    const dades = await resposta.json();
-    if (!Array.isArray(dades)) throw new Error('La resposta no és una llista.');
+    let dades = null;
+    for (let intent = 0; intent < 3 && !Array.isArray(dades); intent++) {
+      if (intent) await esperar(2000 * intent + Math.random() * 1000);
+      try {
+        const resposta = await fetch(SCRIPT_URL + '?action=getFiles&t=' + Date.now());
+        if (resposta.ok) dades = await resposta.json();
+      } catch (e) { /* reintentem */ }
+    }
+    if (!Array.isArray(dades)) throw new Error('No s’ha pogut obtenir la llista.');
 
     const nous = dades
       .map(normalitzar)
@@ -649,15 +1120,27 @@ function aturarAutoRefresc() {
 
 // ============================================================
 // RÀNQUING
+// Només compten les fotos fetes el dia del casament, amb nom, i
+// cada foto una sola vegada.
 // ============================================================
+
+function compta(f) {
+  if (!claunom(f.author)) return false;
+  return MODE_PROVA || (f.taken && fotoDelCasament(f.taken));
+}
 
 function calcularRanquing() {
   const grups = new Map();
+  const vistes = new Set();
 
   allFiles.forEach((f) => {
-    const clau = claunom(f.author);
-    if (!clau) return; // fotos antigues sense nom
+    if (!compta(f)) return;
+    if (f.hash) {
+      if (vistes.has(f.hash)) return;
+      vistes.add(f.hash);
+    }
 
+    const clau = claunom(f.author);
     if (!grups.has(clau)) {
       grups.set(clau, { clau, noms: {}, fotos: 0, videos: 0, darrera: 0 });
     }
@@ -670,11 +1153,9 @@ function calcularRanquing() {
   return Array.from(grups.values())
     .map((g) => ({
       ...g,
-      // es mostra com ho ha escrit més vegades
       nom: Object.keys(g.noms).sort((a, b) => g.noms[b] - g.noms[a])[0],
       total: g.fotos + g.videos
     }))
-    // empat: guanya qui hi ha arribat abans
     .sort((a, b) => b.total - a.total || a.darrera - b.darrera);
 }
 
@@ -683,8 +1164,9 @@ function mostrarRanquing() {
   const jo = claunom(autorActual());
 
   if (llista.length === 0) {
-    el.rankingContainer.innerHTML =
-      '<p class="empty">Encara no hi ha ningú al rànquing. Puja la primera foto i lidera! 🥇</p>';
+    el.rankingContainer.innerHTML = estatFinestra() === 'abans'
+      ? '<p class="empty">El rànquing començarà el dia del casament. Prepara la càmera! 🏆</p>'
+      : '<p class="empty">Encara no hi ha ningú al rànquing. Puja la primera foto i lidera! 🥇</p>';
     return;
   }
 
@@ -740,13 +1222,14 @@ function mostrarRanquing() {
 
   frag.appendChild(ol);
 
-  // On sóc jo, si no surto al podi
   const meva = llista.findIndex((g) => g.clau === jo);
   if (jo && meva > 2) {
     const nota = document.createElement('p');
     nota.className = 'ranking-note';
     const falten = llista[meva - 1].total - llista[meva].total + 1;
-    nota.textContent = 'Ets el número ' + (meva + 1) + (falten === 1 ? '. Et falta 1 foto' : '. Et falten ' + falten + ' fotos') + ' per avançar un lloc! 📸';
+    nota.textContent = 'Ets el número ' + (meva + 1) +
+      (falten === 1 ? '. Et falta 1 foto' : '. Et falten ' + falten + ' fotos') +
+      ' per avançar un lloc! 📸';
     frag.appendChild(nota);
   } else if (jo && meva === -1) {
     const nota = document.createElement('p');
@@ -754,6 +1237,11 @@ function mostrarRanquing() {
     nota.textContent = 'Encara no hi surts. Puja la teva primera foto! 📸';
     frag.appendChild(nota);
   }
+
+  const peu = document.createElement('p');
+  peu.className = 'ranking-foot';
+  peu.textContent = 'Compten les fotos i vídeos fets el dia del casament. Les repetides només compten una vegada.';
+  frag.appendChild(peu);
 
   el.rankingContainer.replaceChildren(frag);
 }
@@ -792,7 +1280,8 @@ function mostrarFitxerModal() {
 
   const parts = [];
   if (f.author) parts.push('📷 ' + f.author);
-  if (f.date) parts.push(formatarData(f.date));
+  const hora = f.taken || f.date;
+  if (hora) parts.push(formatarData(hora));
   el.modalCaption.textContent = parts.join('  ·  ');
 
   const seguent = allFiles[(currentIndex + 1) % n];
@@ -973,11 +1462,35 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+// Demana al navegador que no esborri la cua de fotos pendents
+if (navigator.storage && navigator.storage.persist) {
+  navigator.storage.persist().catch(() => {});
+}
+
 // ============================================================
 // INICI
 // ============================================================
 
-mostrarPendents();
-carregarGaleria({ silent: true });
+(async function inici() {
+  aplicarFinestra();
+  mostrarPendents();
 
-console.log('J&G: app.js carregat correctament.');
+  const recuperades = await cuaRecuperar();
+  if (recuperades) {
+    mostrarPendents();
+    const auto = pending.some((p) => p.auto);
+    setStatus(
+      auto
+        ? '📤 Tenies ' + recuperades + ' fotos pendents. Les pugem ara…'
+        : 'Tens ' + recuperades + ' fotos guardades per pujar.',
+      { type: 'ok' }
+    );
+    if (auto) setTimeout(reintentarPendents, 1500);
+  }
+
+  await carregarGaleria({ silent: true });
+  // Si es reobre l'app el dia del casament, s'actualitza el missatge de dates
+  setInterval(aplicarFinestra, 60000);
+})();
+
+console.log('J&G: app.js carregat correctament.' + (MODE_PROVA ? ' (mode prova)' : ''));
