@@ -9,9 +9,9 @@ const SCRIPT_URL =
 // Ajustos
 const MAX_IMG_SIDE = 2560;      // px del costat llarg en comprimir fotos
 const JPEG_QUALITY = 0.88;      // qualitat JPEG en comprimir
-const MAX_VIDEO_MB = 35;        // Apps Script no accepta peticions gaire més grans (~50 MB amb base64)
+const MAX_VIDEO_MB = 35;        // Apps Script no accepta peticions gaire més grans
 const UPLOAD_CONCURRENCY = 2;   // fitxers que es pugen alhora
-const AUTO_REFRESH_MS = 30000;  // refresc automàtic de la galeria
+const AUTO_REFRESH_MS = 30000;  // refresc automàtic de la galeria i el rànquing
 
 // ============================================================
 // ELEMENTS
@@ -26,17 +26,8 @@ const el = {
 
   startCamBtn: $('startCamBtn'),
   startGalleryBtn: $('startGalleryBtn'),
+  cameraInput: $('cameraInput'),
   galleryInput: $('galleryInput'),
-
-  cameraPanel: $('cameraPanel'),
-  cameraVideo: $('cameraVideo'),
-  cameraFlash: $('cameraFlash'),
-  cameraMessage: $('cameraMessage'),
-  shotCounter: $('shotCounter'),
-  switchCamBtn: $('switchCamBtn'),
-  takePhotoBtn: $('takePhotoBtn'),
-  closeCameraBtn: $('closeCameraBtn'),
-  snapshotCanvas: $('snapshotCanvas'),
 
   pendingContainer: $('pendingContainer'),
   pendingPreview: $('pendingPreview'),
@@ -44,10 +35,12 @@ const el = {
   progressWrap: $('progressWrap'),
   progressBar: $('progressBar'),
   uploadAllBtn: $('uploadAllBtn'),
+  saveDeviceBtn: $('saveDeviceBtn'),
 
   galleryContainer: $('galleryContainer'),
   galleryCount: $('galleryCount'),
   refreshGalleryBtn: $('refreshGalleryBtn'),
+  rankingContainer: $('rankingContainer'),
 
   status: $('status'),
 
@@ -70,11 +63,6 @@ const el = {
 let pending = [];          // { id, file, url, error }
 let allFiles = [];         // fitxers de la galeria
 let currentIndex = 0;
-
-let cameraStream = null;
-let facingMode = 'environment';
-let shotCount = 0;
-
 let uploading = false;
 let refreshTimer = null;
 
@@ -115,14 +103,6 @@ function idUnic() {
     : Date.now() + '-' + Math.random().toString(36).slice(2);
 }
 
-function netejarNom(text) {
-  return text
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-zA-Z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 30);
-}
-
 const MIME_PER_EXTENSIO = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif',
   webp: 'image/webp', heic: 'image/heic', heif: 'image/heif',
@@ -142,7 +122,19 @@ function tipusDe(file) {
 
 const esVideo = (f) => (f.type || '').startsWith('video/');
 const esImatge = (f) => (f.type || '').startsWith('image/');
-const esTactil = () => window.matchMedia('(pointer: coarse)').matches;
+
+const esIOS =
+  /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+// Clau per agrupar noms al rànquing: "Tieta Montse" = "tieta montse " = "Tíeta Montse"
+function claunom(nom) {
+  return (nom || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+}
 
 // ============================================================
 // NOM DE QUI PUJA (es recorda al mòbil)
@@ -155,169 +147,34 @@ try {
 } catch (e) { /* sense localStorage */ }
 
 el.authorInput.addEventListener('input', () => {
+  el.authorInput.classList.remove('needed');
   try {
     localStorage.setItem(AUTHOR_KEY, el.authorInput.value.trim());
   } catch (e) { /* res */ }
 });
 
+function autorActual() {
+  return el.authorInput.value.trim().replace(/\s+/g, ' ');
+}
+
 // ============================================================
-// CÀMERA INTEGRADA
+// CÀMERA DEL MÒBIL I GALERIA
 // ============================================================
 
-function mostrarErrorCamera(message) {
-  el.cameraMessage.textContent = message;
-  el.cameraMessage.hidden = false;
-  el.cameraPanel.hidden = false;
-}
-
-function missatgeErrorCamera(error) {
-  switch (error && error.name) {
-    case 'NotAllowedError':
-      return 'Permís de càmera denegat. Activa la càmera per a aquest lloc a la configuració del navegador.';
-    case 'NotFoundError':
-    case 'OverconstrainedError':
-      return 'No s’ha trobat cap càmera disponible en aquest dispositiu.';
-    case 'NotReadableError':
-      return 'La càmera l’està fent servir una altra aplicació. Tanca-la i torna-ho a provar.';
-    case 'SecurityError':
-      return 'El navegador ha bloquejat la càmera. La pàgina ha d’anar per HTTPS.';
-    default:
-      return 'No s’ha pogut obrir la càmera. Revisa els permisos del navegador.';
-  }
-}
-
-async function obrirCamera() {
-  el.cameraMessage.hidden = true;
-
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    mostrarErrorCamera(
-      'Aquest navegador no pot obrir la càmera aquí. Fes servir «Triar de la galeria» o prova amb Safari/Chrome.'
-    );
-    return;
-  }
-
-  el.cameraPanel.hidden = false;
-
-  if (cameraStream) {
-    el.cameraVideo.play().catch(() => {});
-    return;
-  }
-
-  try {
-    cameraStream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: { ideal: facingMode },
-        width: { ideal: 1920 },
-        height: { ideal: 1080 }
-      },
-      audio: false
-    });
-
-    el.cameraVideo.srcObject = cameraStream;
-    el.cameraVideo.classList.toggle('mirror', facingMode === 'user');
-    await el.cameraVideo.play().catch(() => {});
-
-    el.cameraPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  } catch (error) {
-    console.error('Error obrint la càmera:', error);
-    cameraStream = null;
-    mostrarErrorCamera(missatgeErrorCamera(error));
-  }
-}
-
-function aturarStream() {
-  if (cameraStream) {
-    cameraStream.getTracks().forEach((t) => t.stop());
-    cameraStream = null;
-  }
-  el.cameraVideo.srcObject = null;
-}
-
-function tancarCamera() {
-  aturarStream();
-  el.cameraPanel.hidden = true;
-}
-
-async function canviarCamera() {
-  facingMode = facingMode === 'environment' ? 'user' : 'environment';
-  aturarStream();
-  await obrirCamera();
-}
-
-function ferFlash() {
-  el.cameraFlash.classList.remove('on');
-  void el.cameraFlash.offsetWidth; // reinicia l'animació
-  el.cameraFlash.classList.add('on');
-  if (navigator.vibrate) navigator.vibrate(30);
-}
-
-function ferFoto() {
-  const v = el.cameraVideo;
-
-  if (!cameraStream || v.readyState < 2 || !v.videoWidth) {
-    setStatus('La càmera encara no està preparada. Torna-ho a provar.');
-    return;
-  }
-
-  const c = el.snapshotCanvas;
-  c.width = v.videoWidth;
-  c.height = v.videoHeight;
-
-  const ctx = c.getContext('2d', { alpha: false });
-  if (!ctx) {
-    setStatus('No s’ha pogut capturar la foto.', { type: 'error' });
-    return;
-  }
-
-  // Amb la càmera frontal guardem la foto tal com es veu a la pantalla
-  if (facingMode === 'user') {
-    ctx.translate(c.width, 0);
-    ctx.scale(-1, 1);
-  }
-  ctx.drawImage(v, 0, 0, c.width, c.height);
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-
-  ferFlash();
-
-  c.toBlob((blob) => {
-    if (!blob) {
-      setStatus('No s’ha pogut capturar la foto.', { type: 'error' });
-      return;
-    }
-
-    const file = new File([blob], 'foto_' + marcaTemps() + '.jpg', {
-      type: 'image/jpeg',
-      lastModified: Date.now()
-    });
-
-    afegirFitxers([file]);
-
-    shotCount++;
-    el.shotCounter.textContent = '📸 ' + shotCount;
-    el.shotCounter.hidden = false;
-  }, 'image/jpeg', 0.92);
-}
-
-el.startCamBtn.addEventListener('click', obrirCamera);
-el.takePhotoBtn.addEventListener('click', ferFoto);
-el.closeCameraBtn.addEventListener('click', tancarCamera);
-el.switchCamBtn.addEventListener('click', canviarCamera);
-
-// Quan l'app va a segon pla, alliberem la càmera; si tornem i el panell
-// era obert, la tornem a encendre.
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    aturarStream();
-  } else if (!el.cameraPanel.hidden && el.cameraMessage.hidden) {
-    obrirCamera();
-  }
+el.startCamBtn.addEventListener('click', () => {
+  el.cameraInput.value = '';
+  el.cameraInput.click();
 });
 
-window.addEventListener('pagehide', aturarStream);
+el.cameraInput.addEventListener('change', (event) => {
+  const files = Array.from(event.target.files || []);
+  el.cameraInput.value = '';
+  if (!files.length) return;
 
-// ============================================================
-// SELECCIONAR DE LA GALERIA DEL MÒBIL
-// ============================================================
+  afegirFitxers(files);
+  el.startCamBtn.textContent = '📷 Fer-ne una altra';
+  setStatus('Afegida ✅ Pots fer-ne tantes com vulguis.', { type: 'ok' });
+});
 
 el.startGalleryBtn.addEventListener('click', () => {
   el.galleryInput.value = '';
@@ -326,8 +183,8 @@ el.startGalleryBtn.addEventListener('click', () => {
 
 el.galleryInput.addEventListener('change', (event) => {
   const files = Array.from(event.target.files || []);
-  if (files.length) afegirFitxers(files);
   el.galleryInput.value = '';
+  if (files.length) afegirFitxers(files);
 });
 
 // ============================================================
@@ -389,15 +246,16 @@ function mostrarPendents() {
     ? '🔁 Tornar a provar'
     : '🚀 Pujar-ho tot a la galeria';
 
+  if (pending.length === 0) el.startCamBtn.textContent = '📷 Fer fotos';
+
   const frag = document.createDocumentFragment();
 
   pending.forEach((item) => {
     const wrapper = document.createElement('div');
     wrapper.className = 'pending-thumb' + (item.error ? ' error' : '');
 
-    let media;
     if (esVideo(item.file)) {
-      media = document.createElement('video');
+      const media = document.createElement('video');
       media.muted = true;
       media.playsInline = true;
       media.preload = 'metadata';
@@ -409,7 +267,7 @@ function mostrarPendents() {
       wrapper.appendChild(media);
       wrapper.appendChild(tag);
     } else {
-      media = document.createElement('img');
+      const media = document.createElement('img');
       media.src = item.url;
       media.alt = '';
       media.decoding = 'async';
@@ -435,7 +293,45 @@ function mostrarPendents() {
 }
 
 // ============================================================
-// COMPRESSIÓ DE FOTOS (puja molt més ràpid i no omple el Drive)
+// DESAR AL MÒBIL
+// A l'iPhone obre el menú de compartir → «Desar N imatges» les posa
+// al carret. A Android es descarreguen i surten a la galeria.
+// ============================================================
+
+async function desarAlMobil() {
+  if (!pending.length) return;
+  const files = pending.map((p) => p.file);
+
+  if (esIOS && navigator.canShare && navigator.canShare({ files })) {
+    try {
+      await navigator.share({ files });
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      console.warn('Compartir no disponible:', e);
+    }
+  }
+
+  files.forEach((file, i) => {
+    setTimeout(() => {
+      const url = URL.createObjectURL(file);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'JG_' + marcaTemps() + '.' + obtenirExtensio(file.name, file.type);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }, i * 400);
+  });
+
+  setStatus('Desant ' + files.length + ' fitxer(s) al mòbil…', { type: 'ok' });
+}
+
+el.saveDeviceBtn.addEventListener('click', desarAlMobil);
+
+// ============================================================
+// COMPRESSIÓ DE FOTOS
 // ============================================================
 
 async function carregarImatge(file) {
@@ -463,7 +359,6 @@ async function prepararFitxer(file) {
     const h = img.height;
     const escala = Math.min(1, MAX_IMG_SIDE / Math.max(w, h));
 
-    // Ja és un JPEG petit: no cal tocar-lo
     if (escala === 1 && file.type === 'image/jpeg' && file.size < 2.5 * 1024 * 1024) {
       if (img.close) img.close();
       return file;
@@ -476,11 +371,11 @@ async function prepararFitxer(file) {
     if (img.close) img.close();
 
     const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', JPEG_QUALITY));
-    c.width = c.height = 0; // allibera memòria (important a iOS)
+    c.width = c.height = 0;
 
     if (!blob || blob.size >= file.size) return file;
 
-    return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+    return new File([blob], 'foto.jpg', { type: 'image/jpeg' });
   } catch (e) {
     console.warn('No s’ha pogut comprimir, es puja l’original:', e);
     return file;
@@ -498,15 +393,14 @@ function convertirABase64(file) {
 
 // ============================================================
 // PUJADA
+// El nom del fitxer és només la data i l'hora; el nom de la persona
+// es desa a part (descripció del fitxer a Drive) per al rànquing.
 // ============================================================
 
-async function pujarUn(item) {
+async function pujarUn(item, autor) {
   const file = await prepararFitxer(item.file);
   const base64 = await convertirABase64(file);
-
-  const autor = el.authorInput.value.trim();
-  const prefix = autor ? netejarNom(autor) + '_' : '';
-  const nom = prefix + marcaTemps() + '.' + obtenirExtensio(file.name, file.type);
+  const nom = marcaTemps() + '.' + obtenirExtensio(file.name, file.type);
 
   const resposta = await fetch(SCRIPT_URL, {
     method: 'POST',
@@ -516,7 +410,6 @@ async function pujarUn(item) {
 
   if (!resposta.ok) throw new Error('Error HTTP ' + resposta.status);
 
-  // El nou Apps Script respon { ok: true/false }. Si és l'antic, no passa res.
   let dades = null;
   try { dades = await resposta.json(); } catch (e) { /* resposta no JSON */ }
 
@@ -532,12 +425,23 @@ function actualitzarProgres(fraccio) {
 async function pujarFitxers() {
   if (uploading || pending.length === 0) return;
 
+  const autor = autorActual();
+  if (!autor) {
+    el.authorInput.classList.add('needed');
+    el.authorInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.authorInput.focus();
+    setStatus('Escriu el teu nom per entrar al rànquing 🏆', { type: 'error' });
+    return;
+  }
+
   uploading = true;
   pending.forEach((p) => { p.error = false; });
   mostrarPendents();
 
   el.uploadAllBtn.disabled = true;
+  el.saveDeviceBtn.disabled = true;
   el.startGalleryBtn.disabled = true;
+  el.startCamBtn.disabled = true;
   el.progressWrap.hidden = false;
   actualitzarProgres(0);
 
@@ -552,7 +456,7 @@ async function pujarFitxers() {
     while (cua.length) {
       const item = cua.shift();
       try {
-        await pujarUn(item);
+        await pujarUn(item, autor);
         treurePendent(item.id);
         fets++;
       } catch (error) {
@@ -571,17 +475,17 @@ async function pujarFitxers() {
 
   uploading = false;
   el.uploadAllBtn.disabled = false;
+  el.saveDeviceBtn.disabled = false;
   el.startGalleryBtn.disabled = false;
+  el.startCamBtn.disabled = false;
   el.progressWrap.hidden = true;
-  shotCount = 0;
-  el.shotCounter.hidden = true;
   mostrarPendents();
 
   if (errors === 0) {
-    setStatus('✅ ' + fets + ' fitxer(s) pujats. Gràcies!', { type: 'ok' });
+    setStatus('✅ ' + fets + ' pujades. Gràcies, ' + autor + '!', { type: 'ok' });
   } else {
     setStatus(
-      fets + ' pujats, ' + errors + ' amb error (marcats en vermell). Torna-ho a provar.',
+      fets + ' pujades, ' + errors + ' amb error (marcades en vermell). Torna-ho a provar.',
       { type: 'error', persist: true }
     );
   }
@@ -591,7 +495,6 @@ async function pujarFitxers() {
 
 el.uploadAllBtn.addEventListener('click', pujarFitxers);
 
-// Avisa si es tanca la pàgina enmig d'una pujada
 window.addEventListener('beforeunload', (e) => {
   if (uploading) {
     e.preventDefault();
@@ -616,7 +519,7 @@ function normalitzar(f) {
     url: f.url || '',
     name: f.name || '',
     type: f.type || f.mimeType || '',
-    author: f.author || '',
+    author: (f.author || '').trim(),
     date
   };
 }
@@ -680,6 +583,7 @@ async function carregarGaleria(opts) {
     if (canvi || !silent || el.galleryContainer.querySelector('.empty')) {
       mostrarGaleria();
     }
+    mostrarRanquing();
   } catch (error) {
     console.error('Error carregant la galeria:', error);
     if (!silent) {
@@ -744,6 +648,117 @@ function aturarAutoRefresc() {
 }
 
 // ============================================================
+// RÀNQUING
+// ============================================================
+
+function calcularRanquing() {
+  const grups = new Map();
+
+  allFiles.forEach((f) => {
+    const clau = claunom(f.author);
+    if (!clau) return; // fotos antigues sense nom
+
+    if (!grups.has(clau)) {
+      grups.set(clau, { clau, noms: {}, fotos: 0, videos: 0, darrera: 0 });
+    }
+    const g = grups.get(clau);
+    g.noms[f.author] = (g.noms[f.author] || 0) + 1;
+    if (esVideo(f)) g.videos++; else g.fotos++;
+    g.darrera = Math.max(g.darrera, f.date);
+  });
+
+  return Array.from(grups.values())
+    .map((g) => ({
+      ...g,
+      // es mostra com ho ha escrit més vegades
+      nom: Object.keys(g.noms).sort((a, b) => g.noms[b] - g.noms[a])[0],
+      total: g.fotos + g.videos
+    }))
+    // empat: guanya qui hi ha arribat abans
+    .sort((a, b) => b.total - a.total || a.darrera - b.darrera);
+}
+
+function mostrarRanquing() {
+  const llista = calcularRanquing();
+  const jo = claunom(autorActual());
+
+  if (llista.length === 0) {
+    el.rankingContainer.innerHTML =
+      '<p class="empty">Encara no hi ha ningú al rànquing. Puja la primera foto i lidera! 🥇</p>';
+    return;
+  }
+
+  const medalles = ['🥇', '🥈', '🥉'];
+  const maxim = llista[0].total;
+  const frag = document.createDocumentFragment();
+
+  const resum = document.createElement('p');
+  resum.className = 'ranking-summary';
+  const totalAmbNom = llista.reduce((s, g) => s + g.total, 0);
+  resum.textContent = llista.length + ' fotògrafs · ' + totalAmbNom + ' records';
+  frag.appendChild(resum);
+
+  const ol = document.createElement('ol');
+  ol.className = 'ranking-list';
+
+  llista.forEach((g, i) => {
+    const li = document.createElement('li');
+    li.className = 'ranking-row' + (g.clau === jo ? ' me' : '') + (i < 3 ? ' top' : '');
+
+    const pos = document.createElement('span');
+    pos.className = 'ranking-pos';
+    pos.textContent = medalles[i] || (i + 1);
+
+    const info = document.createElement('div');
+    info.className = 'ranking-info';
+
+    const nom = document.createElement('span');
+    nom.className = 'ranking-name';
+    nom.textContent = g.nom + (g.clau === jo ? ' (tu)' : '');
+
+    const detall = document.createElement('span');
+    detall.className = 'ranking-detail';
+    const parts = [g.fotos + (g.fotos === 1 ? ' foto' : ' fotos')];
+    if (g.videos) parts.push(g.videos + (g.videos === 1 ? ' vídeo' : ' vídeos'));
+    detall.textContent = parts.join(' · ');
+
+    const barra = document.createElement('span');
+    barra.className = 'ranking-bar';
+    const fill = document.createElement('span');
+    fill.style.width = Math.max(4, Math.round((g.total / maxim) * 100)) + '%';
+    barra.appendChild(fill);
+
+    info.append(nom, detall, barra);
+
+    const total = document.createElement('span');
+    total.className = 'ranking-total';
+    total.textContent = g.total;
+
+    li.append(pos, info, total);
+    ol.appendChild(li);
+  });
+
+  frag.appendChild(ol);
+
+  // On sóc jo, si no surto al podi
+  const meva = llista.findIndex((g) => g.clau === jo);
+  if (jo && meva > 2) {
+    const nota = document.createElement('p');
+    nota.className = 'ranking-note';
+    const falten = llista[meva - 1].total - llista[meva].total + 1;
+    nota.textContent = 'Ets el número ' + (meva + 1) + (falten === 1 ? '. Et falta 1 foto' : '. Et falten ' + falten + ' fotos') + ' per avançar un lloc! 📸';
+    frag.appendChild(nota);
+  } else if (jo && meva === -1) {
+    const nota = document.createElement('p');
+    nota.className = 'ranking-note';
+    nota.textContent = 'Encara no hi surts. Puja la teva primera foto! 📸';
+    frag.appendChild(nota);
+  }
+
+  el.rankingContainer.replaceChildren(frag);
+}
+
+// ============================================================
 // MODAL
 // ============================================================
 
@@ -780,7 +795,6 @@ function mostrarFitxerModal() {
   if (f.date) parts.push(formatarData(f.date));
   el.modalCaption.textContent = parts.join('  ·  ');
 
-  // Precarrega la següent foto
   const seguent = allFiles[(currentIndex + 1) % n];
   if (seguent && esImatge(seguent)) {
     new Image().src = urlGran(seguent);
@@ -820,7 +834,6 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowRight') seguent();
 });
 
-// Lliscar amb el dit per passar fotos
 let touchX = 0;
 let touchY = 0;
 
@@ -836,12 +849,12 @@ el.modalStage.addEventListener('touchend', (e) => {
   if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
     if (dx < 0) seguent(); else anterior();
   } else if (dy > 120 && Math.abs(dy) > Math.abs(dx)) {
-    tancarModal(); // lliscar cap avall tanca
+    tancarModal();
   }
 }, { passive: true });
 
 // ============================================================
-// DESCARREGAR
+// DESCARREGAR DES DE LA GALERIA
 // ============================================================
 
 async function descarregarActual() {
@@ -859,8 +872,7 @@ async function descarregarActual() {
       const blob = await resposta.blob();
       const file = new File([blob], nom, { type: blob.type || f.type });
 
-      // Al mòbil: menú de compartir → "Desar la imatge" la posa al carret
-      if (esTactil() && navigator.canShare && navigator.canShare({ files: [file] })) {
+      if (esIOS && navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({ files: [file] });
         setStatus('');
         return;
@@ -878,7 +890,7 @@ async function descarregarActual() {
       return;
     } catch (error) {
       if (error && error.name === 'AbortError') {
-        setStatus(''); // l'usuari ha cancel·lat el menú de compartir
+        setStatus('');
         return;
       }
       console.warn('Descàrrega directa no disponible, s’obre Drive:', error);
@@ -911,8 +923,8 @@ tabButtons.forEach((button) => {
     tabButtons.forEach((b) => b.classList.toggle('active', b === button));
     tabContents.forEach((c) => c.classList.toggle('active', c.id === targetId));
 
-    if (targetId === 'galleryTab') {
-      tancarCamera();
+    if (targetId === 'galleryTab' || targetId === 'rankingTab') {
+      mostrarRanquing();
       carregarGaleria({ silent: allFiles.length > 0 });
       iniciarAutoRefresc();
     } else {
@@ -929,10 +941,6 @@ tabButtons.forEach((button) => {
 
 const esStandalone =
   window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-
-const esIOS =
-  /iphone|ipad|ipod/i.test(navigator.userAgent) ||
-  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 if (esIOS && !esStandalone) {
   el.iosInstructions.hidden = false;
@@ -970,6 +978,6 @@ if ('serviceWorker' in navigator) {
 // ============================================================
 
 mostrarPendents();
-carregarGaleria({ silent: true }); // per tenir el comptador de la pestanya
+carregarGaleria({ silent: true });
 
 console.log('J&G: app.js carregat correctament.');

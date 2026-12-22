@@ -5,7 +5,7 @@
 // Canvia CACHE quan vulguis forçar una neteja.
 // ============================================================
 
-const CACHE = 'jg-v2';
+const CACHE = 'jg-v3';
 
 const SHELL = [
   './',
@@ -13,7 +13,8 @@ const SHELL = [
   './style.css',
   './app.js',
   './manifest.json',
-  './icon.png'
+  './icon.png',
+  './logo.png'
 ];
 
 self.addEventListener('install', (event) => {
