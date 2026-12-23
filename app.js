@@ -1462,6 +1462,27 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+// Truc amagat: tocar el logotip 5 vegades seguides activa o desactiva el mode prova
+(function () {
+  const logo = $('logo');
+  if (!logo) return;
+  let tocs = 0;
+  let timer = null;
+  logo.addEventListener('click', () => {
+    tocs++;
+    clearTimeout(timer);
+    timer = setTimeout(() => { tocs = 0; }, 1500);
+    if (tocs < 5) return;
+    tocs = 0;
+    try {
+      if (MODE_PROVA) localStorage.removeItem('jg_prova');
+      else localStorage.setItem('jg_prova', '1');
+    } catch (e) { /* res */ }
+    setStatus(MODE_PROVA ? 'Mode prova desactivat' : '🧪 Mode prova activat', { type: 'ok' });
+    setTimeout(() => location.reload(), 900);
+  });
+})();
+
 // Demana al navegador que no esborri la cua de fotos pendents
 if (navigator.storage && navigator.storage.persist) {
   navigator.storage.persist().catch(() => {});
