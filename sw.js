@@ -5,7 +5,7 @@
 // Canvia CACHE quan vulguis forçar una neteja.
 // ============================================================
 
-const CACHE = 'jg-v6';
+const CACHE = 'jg-v7';
 
 const SHELL = [
   './',

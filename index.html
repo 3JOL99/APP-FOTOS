@@ -113,12 +113,25 @@
   <section id="galleryTab" class="tab-content">
     <div class="section-header">
       <h2>Galeria en directe</h2>
-      <button type="button" id="refreshGalleryBtn" class="refresh-btn">🔄 Actualitzar</button>
+      <div class="header-btns">
+        <button type="button" id="selectBtn" class="refresh-btn">☑️ Seleccionar</button>
+        <button type="button" id="refreshGalleryBtn" class="refresh-btn" aria-label="Actualitzar">🔄</button>
+      </div>
     </div>
     <div id="galleryContainer" class="gallery">
       <p class="empty">Carregant records…</p>
     </div>
+    <button type="button" id="adminBtn" class="link-btn admin-link">🔒 Accés nuvis</button>
   </section>
+
+  <!-- BARRA DE SELECCIÓ -->
+  <div id="selectBar" class="select-bar" hidden>
+    <button type="button" id="selectCancelBtn" class="bar-btn" aria-label="Cancel·lar">✕</button>
+    <span id="selectCount" class="select-count"></span>
+    <button type="button" id="selectAllBtn" class="bar-btn">Totes</button>
+    <button type="button" id="selectDeleteBtn" class="bar-btn danger" hidden>🗑️</button>
+    <button type="button" id="selectDownloadBtn" class="bar-btn primary">📥 Descarregar</button>
+  </div>
 
   <!-- ============================================================
        PESTANYA RÀNQUING
@@ -142,6 +155,7 @@
     <div class="modal-top">
       <button type="button" id="downloadBtn" class="modal-btn">📥 Descarregar</button>
       <span id="modalCounter" class="modal-counter"></span>
+      <button type="button" id="deleteBtn" class="modal-btn danger" aria-label="Esborrar" hidden>🗑️</button>
       <button type="button" id="closeModal" class="modal-btn modal-close" aria-label="Tancar">✕</button>
     </div>
 

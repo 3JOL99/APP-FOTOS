@@ -754,3 +754,109 @@ h2, h3 {
   padding: 4px;
   font-size: 0.9rem;
 }
+
+/* SELECCIÓ I DESCÀRREGA */
+
+.header-btns {
+  display: flex;
+  gap: 6px;
+}
+
+.gallery-item .check {
+  display: none;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: rgba(0, 0, 0, 0.25);
+  color: transparent;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 20px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+.gallery.selecting .gallery-item .check {
+  display: block;
+}
+
+.gallery-item.selected .check {
+  background: var(--verd);
+  color: #fff;
+}
+
+.gallery-item.selected img {
+  transform: scale(0.88);
+  border-radius: 6px;
+  transition: transform 0.12s;
+}
+
+.select-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  background: var(--card);
+  border-top: 1px solid var(--gris);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
+}
+
+.select-count {
+  flex: 1;
+  text-align: left;
+  font-weight: 600;
+  font-size: 0.95rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bar-btn {
+  flex: none;
+  border: none;
+  border-radius: 20px;
+  padding: 10px 14px;
+  background: var(--gris);
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bar-btn.primary {
+  background: var(--verd);
+  color: #fff;
+}
+
+.bar-btn.danger,
+.modal-btn.danger {
+  background: var(--vermell);
+  color: #fff;
+}
+
+body.with-bar {
+  padding-bottom: 90px;
+}
+
+.admin-link {
+  margin: 0 auto 30px;
+  font-size: 0.85rem;
+  color: #8a887c;
+}
+
+.admin-link.on {
+  color: var(--vermell);
+  font-weight: 600;
+}
+
+.modal-top {
+  flex-wrap: wrap;
+}

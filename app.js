@@ -81,6 +81,7 @@ const el = {
   modalCaption: $('modalCaption'),
   modalCounter: $('modalCounter'),
   downloadBtn: $('downloadBtn'),
+  deleteBtn: $('deleteBtn'),
   closeModal: $('closeModal'),
   prevBtn: $('prevBtn'),
   nextBtn: $('nextBtn')
@@ -98,6 +99,10 @@ let currentIndex = 0;
 let uploading = false;
 let processant = 0;
 let refreshTimer = null;
+let seleccionant = false;
+const seleccio = new Set();
+let adminPwd = '';
+try { adminPwd = localStorage.getItem('jg_admin') || ''; } catch (e) { /* res */ }
 
 // ============================================================
 // UTILITATS
@@ -1078,7 +1083,8 @@ function mostrarGaleria() {
   allFiles.forEach((file, index) => {
     const item = document.createElement('button');
     item.type = 'button';
-    item.className = 'gallery-item';
+    item.className = 'gallery-item' + (seleccio.has(file.id) ? ' selected' : '');
+    item.dataset.id = file.id;
     item.setAttribute('aria-label', esVideo(file) ? 'Vídeo' : 'Foto');
 
     const img = document.createElement('img');
@@ -1097,11 +1103,20 @@ function mostrarGaleria() {
       item.appendChild(badge);
     }
 
-    item.addEventListener('click', () => obrirModal(index));
+    const check = document.createElement('span');
+    check.className = 'check';
+    check.textContent = '✓';
+    item.appendChild(check);
+
+    item.addEventListener('click', () => {
+      if (seleccionant) commutarSeleccio(file.id, item);
+      else obrirModal(index);
+    });
     frag.appendChild(item);
   });
 
   el.galleryContainer.replaceChildren(frag);
+  el.galleryContainer.classList.toggle('selecting', seleccionant);
 }
 
 el.refreshGalleryBtn.addEventListener('click', () => carregarGaleria());
@@ -1278,6 +1293,9 @@ function mostrarFitxerModal() {
 
   el.modalCounter.textContent = (currentIndex + 1) + ' / ' + n;
 
+  modalDescarrega.reset();
+  el.deleteBtn.hidden = !adminPwd;
+
   const parts = [];
   if (f.author) parts.push('📷 ' + f.author);
   const hora = f.taken || f.date;
@@ -1343,60 +1361,336 @@ el.modalStage.addEventListener('touchend', (e) => {
 }, { passive: true });
 
 // ============================================================
-// DESCARREGAR DES DE LA GALERIA
+// DESCARREGAR (una foto o moltes)
+// A l'iPhone, compartir s'ha de fer just després d'un toc: per això
+// primer es preparen les fotos i després es toca «Desar».
 // ============================================================
 
-async function descarregarActual() {
-  const f = allFiles[currentIndex];
-  if (!f) return;
+const LOT_IOS = 20; // fotos per cada «Desar» a l'iPhone (més poden penjar Safari)
 
-  const nom = f.name || (esVideo(f) ? 'video.mp4' : 'foto.jpg');
+function nomDescarrega(f, i) {
+  const d = new Date(f.taken || f.date || Date.now());
+  const ext = obtenirExtensio(f.name, f.type) || (esVideo(f) ? 'mp4' : 'jpg');
+  return 'JG_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '_' +
+    pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + '_' + (i + 1) + '.' + ext;
+}
 
+function base64ABlob(b64, tipus) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: tipus });
+}
+
+async function obtenirFitxer(f, i) {
+  let blob = null;
+
+  // 1. Directe de Google (ràpid, només fotos)
   if (esImatge(f) && f.id) {
     try {
-      setStatus('Preparant la descàrrega…', { persist: true });
-
-      const resposta = await fetch(urlOriginal(f), { referrerPolicy: 'no-referrer' });
-      if (!resposta.ok) throw new Error('HTTP ' + resposta.status);
-      const blob = await resposta.blob();
-      const file = new File([blob], nom, { type: blob.type || f.type });
-
-      if (esIOS && navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file] });
-        setStatus('');
-        return;
+      const r = await fetch(urlOriginal(f), { referrerPolicy: 'no-referrer' });
+      if (r.ok) {
+        const b = await r.blob();
+        if (b.size && (b.type || '').startsWith('image/')) blob = b;
       }
+    } catch (e) { /* provem pel script */ }
+  }
 
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = nom;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-      setStatus('Descarregada ✅', { type: 'ok' });
-      return;
-    } catch (error) {
-      if (error && error.name === 'AbortError') {
-        setStatus('');
-        return;
-      }
-      console.warn('Descàrrega directa no disponible, s’obre Drive:', error);
+  // 2. A través del Google Script (fotos i vídeos)
+  if (!blob && f.id) {
+    for (let intent = 0; intent < 3 && !blob; intent++) {
+      if (intent) await esperar(2000 * intent);
+      try {
+        const r = await fetch(SCRIPT_URL + '?action=file&id=' + encodeURIComponent(f.id));
+        const d = r.ok ? await r.json() : null;
+        if (d && d.ok && d.data) blob = base64ABlob(d.data, d.type || f.type);
+      } catch (e) { /* reintentem */ }
     }
   }
 
-  setStatus('');
-  const a = document.createElement('a');
-  a.href = urlDescarrega(f);
-  a.target = '_blank';
-  a.rel = 'noopener';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  if (!blob) throw new Error('No s’ha pogut descarregar');
+  return new File([blob], nomDescarrega(f, i), { type: blob.type || f.type });
 }
 
-el.downloadBtn.addEventListener('click', descarregarActual);
+async function prepararFitxers(llista, onProgres) {
+  const resultat = new Array(llista.length);
+  let fets = 0;
+  let errors = 0;
+  let seg = 0;
+
+  async function treballador() {
+    while (seg < llista.length) {
+      const i = seg++;
+      try {
+        resultat[i] = await obtenirFitxer(llista[i], i);
+      } catch (e) {
+        errors++;
+      }
+      fets++;
+      if (onProgres) onProgres(fets, llista.length);
+    }
+  }
+
+  await Promise.all([treballador(), treballador(), treballador()]);
+  return { fitxers: resultat.filter(Boolean), errors };
+}
+
+function desarDirecte(fitxers) {
+  fitxers.forEach((file, i) => {
+    setTimeout(() => {
+      const url = URL.createObjectURL(file);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = file.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    }, i * 500);
+  });
+}
+
+// Un «descarregador» per botó: el del visor i el de la barra de selecció
+function crearDescarregador(boto, textInicial, obtenirLlista, enAcabar) {
+  let lots = [];
+  let ocupat = false;
+
+  function reset() {
+    lots = [];
+    ocupat = false;
+    boto.disabled = false;
+    boto.textContent = textInicial();
+  }
+
+  async function clic() {
+    if (ocupat) return;
+
+    // iPhone: ja preparades → compartir (dins del toc)
+    if (lots.length) {
+      const lot = lots[0];
+      try {
+        await navigator.share({ files: lot });
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+        desarDirecte(lot); // si compartir falla, provem de descarregar
+      }
+      lots.shift();
+      if (lots.length) {
+        boto.textContent = '💾 Desar les següents ' + lots[0].length;
+      } else {
+        reset();
+        setStatus('Fet ✅', { type: 'ok' });
+        if (enAcabar) enAcabar();
+      }
+      return;
+    }
+
+    const llista = obtenirLlista();
+    if (!llista.length) return;
+
+    ocupat = true;
+    boto.disabled = true;
+    setStatus('Preparant ' + llista.length + (llista.length === 1 ? ' fitxer…' : ' fitxers…'), { persist: true });
+
+    const { fitxers, errors } = await prepararFitxers(llista, (n, total) => {
+      boto.textContent = '⏳ ' + n + ' / ' + total;
+    });
+
+    ocupat = false;
+    boto.disabled = false;
+
+    if (!fitxers.length) {
+      reset();
+      setStatus('No s’ha pogut descarregar. Torna-ho a provar.', { type: 'error' });
+      return;
+    }
+
+    const avisErrors = errors ? ' (' + errors + ' no s’han pogut baixar)' : '';
+
+    if (esIOS && navigator.canShare && navigator.canShare({ files: fitxers.slice(0, 1) })) {
+      for (let i = 0; i < fitxers.length; i += LOT_IOS) lots.push(fitxers.slice(i, i + LOT_IOS));
+      boto.textContent = '💾 Desar ' + (lots.length > 1 ? 'les primeres ' + lots[0].length : 'al mòbil');
+      setStatus('A punt! Toca «💾 Desar» i després «Desar imatges»' + avisErrors, { type: 'ok', persist: true });
+    } else {
+      desarDirecte(fitxers);
+      reset();
+      setStatus('Descarregant ' + fitxers.length + ' fitxer(s)…' + avisErrors, { type: 'ok' });
+      if (enAcabar) enAcabar();
+    }
+  }
+
+  boto.addEventListener('click', clic);
+  return { reset };
+}
+
+const modalDescarrega = crearDescarregador(
+  el.downloadBtn,
+  () => '📥 Descarregar',
+  () => (allFiles[currentIndex] ? [allFiles[currentIndex]] : [])
+);
+
+// ============================================================
+// SELECCIÓ DE FOTOS A LA GALERIA
+// ============================================================
+
+const selectBtn = $('selectBtn');
+const selectBar = $('selectBar');
+const selectCount = $('selectCount');
+const selectAllBtn = $('selectAllBtn');
+const selectDownloadBtn = $('selectDownloadBtn');
+const selectDeleteBtn = $('selectDeleteBtn');
+const selectCancelBtn = $('selectCancelBtn');
+
+const seleccioDescarrega = crearDescarregador(
+  selectDownloadBtn,
+  () => '📥 Descarregar',
+  () => allFiles.filter((f) => seleccio.has(f.id)),
+  () => sortirSeleccio()
+);
+
+function actualitzarBarra() {
+  const n = seleccio.size;
+  selectCount.textContent = n === 0 ? 'Toca les fotos' : n + (n === 1 ? ' triada' : ' triades');
+  selectAllBtn.textContent = n === allFiles.length && n > 0 ? 'Cap' : 'Totes';
+  seleccioDescarrega.reset();
+  selectDownloadBtn.disabled = n === 0;
+  selectDeleteBtn.disabled = n === 0;
+  selectDeleteBtn.hidden = !adminPwd;
+}
+
+function entrarSeleccio() {
+  seleccionant = true;
+  seleccio.clear();
+  selectBar.hidden = false;
+  selectBtn.hidden = true;
+  el.galleryContainer.classList.add('selecting');
+  document.body.classList.add('with-bar');
+  actualitzarBarra();
+}
+
+function sortirSeleccio() {
+  if (!seleccionant) return;
+  seleccionant = false;
+  seleccio.clear();
+  selectBar.hidden = true;
+  selectBtn.hidden = false;
+  el.galleryContainer.classList.remove('selecting');
+  document.body.classList.remove('with-bar');
+  el.galleryContainer.querySelectorAll('.selected').forEach((n) => n.classList.remove('selected'));
+}
+
+function commutarSeleccio(id, node) {
+  if (seleccio.has(id)) seleccio.delete(id); else seleccio.add(id);
+  if (node) node.classList.toggle('selected', seleccio.has(id));
+  actualitzarBarra();
+}
+
+selectBtn.addEventListener('click', entrarSeleccio);
+selectCancelBtn.addEventListener('click', sortirSeleccio);
+
+selectAllBtn.addEventListener('click', () => {
+  const totes = seleccio.size === allFiles.length;
+  seleccio.clear();
+  if (!totes) allFiles.forEach((f) => seleccio.add(f.id));
+  el.galleryContainer.querySelectorAll('.gallery-item').forEach((n) => {
+    n.classList.toggle('selected', seleccio.has(n.dataset.id));
+  });
+  actualitzarBarra();
+});
+
+// ============================================================
+// MODE NUVIS (esborrar fotos)
+// ============================================================
+
+const adminBtn = $('adminBtn');
+
+function aplicarAdmin() {
+  adminBtn.textContent = adminPwd ? '🔓 Mode nuvis actiu · sortir' : '🔒 Accés nuvis';
+  adminBtn.classList.toggle('on', !!adminPwd);
+  el.deleteBtn.hidden = !adminPwd || el.modal.hidden;
+  if (seleccionant) actualitzarBarra();
+}
+
+async function cridarAdmin(cos) {
+  const r = await fetch(SCRIPT_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(cos)
+  });
+  return r.json();
+}
+
+adminBtn.addEventListener('click', async () => {
+  if (adminPwd) {
+    if (!confirm('Vols sortir del mode nuvis en aquest mòbil?')) return;
+    adminPwd = '';
+    try { localStorage.removeItem('jg_admin'); } catch (e) { /* res */ }
+    aplicarAdmin();
+    return;
+  }
+
+  const pwd = (prompt('Contrasenya dels nuvis:') || '').trim();
+  if (!pwd) return;
+
+  try {
+    const d = await cridarAdmin({ action: 'checkAdmin', password: pwd });
+    if (!d || !d.ok) throw new Error('mal');
+    adminPwd = pwd;
+    try { localStorage.setItem('jg_admin', pwd); } catch (e) { /* res */ }
+    aplicarAdmin();
+    setStatus('🔓 Mode nuvis activat. Ja podeu esborrar fotos.', { type: 'ok' });
+  } catch (e) {
+    setStatus('Contrasenya incorrecta', { type: 'error' });
+  }
+});
+
+async function esborrarFitxers(ids) {
+  if (!ids.length || !adminPwd) return false;
+  const n = ids.length;
+  if (!confirm('Esborrar ' + (n === 1 ? 'aquesta foto' : 'aquestes ' + n + ' fotos') +
+    '?\n\nAniran a la paperera del vostre Drive (s’hi poden recuperar durant 30 dies).')) return false;
+
+  setStatus('Esborrant…', { persist: true });
+  try {
+    const d = await cridarAdmin({ action: 'delete', password: adminPwd, ids });
+    if (d && d.error === 'password') {
+      adminPwd = '';
+      try { localStorage.removeItem('jg_admin'); } catch (e) { /* res */ }
+      aplicarAdmin();
+      setStatus('La contrasenya ha canviat. Torna a entrar al mode nuvis.', { type: 'error' });
+      return false;
+    }
+    if (!d || !d.ok) throw new Error(d && d.error);
+
+    const fora = new Set(d.deleted || ids);
+    allFiles = allFiles.filter((f) => !fora.has(f.id));
+    actualitzarComptador();
+    mostrarGaleria();
+    mostrarRanquing();
+    setStatus('🗑️ ' + fora.size + (fora.size === 1 ? ' esborrada' : ' esborrades'), { type: 'ok' });
+    return true;
+  } catch (e) {
+    setStatus('No s’ha pogut esborrar. Torna-ho a provar.', { type: 'error' });
+    return false;
+  }
+}
+
+selectDeleteBtn.addEventListener('click', async () => {
+  const ok = await esborrarFitxers(Array.from(seleccio));
+  if (ok) sortirSeleccio();
+});
+
+el.deleteBtn.addEventListener('click', async () => {
+  const f = allFiles[currentIndex];
+  if (!f) return;
+  const ok = await esborrarFitxers([f.id]);
+  if (!ok) return;
+  if (!allFiles.length) tancarModal();
+  else mostrarFitxerModal();
+});
+
+aplicarAdmin();
+
 
 // ============================================================
 // PESTANYES
@@ -1411,6 +1705,8 @@ tabButtons.forEach((button) => {
 
     tabButtons.forEach((b) => b.classList.toggle('active', b === button));
     tabContents.forEach((c) => c.classList.toggle('active', c.id === targetId));
+
+    if (targetId !== 'galleryTab') sortirSeleccio();
 
     if (targetId === 'galleryTab' || targetId === 'rankingTab') {
       mostrarRanquing();

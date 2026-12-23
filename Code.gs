@@ -10,6 +10,9 @@
 // ID de la carpeta de Drive (només el tros després de /folders/, sense ?hl=...)
 const FOLDER_ID = '1IyNGdirAW1ZMoR50Ap0AbDG7yEAe4_67';
 
+// Contrasenya dels nuvis per esborrar fotos des de l'app. CANVIA-LA!
+const ADMIN_PASSWORD = 'canvia-aquesta-contrasenya';
+
 const CACHE_KEY = 'jg_files';
 const CACHE_SECONDS = 30;
 const CACHE_CHUNK = 90000; // la cache accepta com a molt 100 KB per clau
@@ -25,6 +28,7 @@ function doGet(e) {
   try {
     if (action === 'getFiles') return json(llistarFitxers());
     if (action === 'status') return json(estat());
+    if (action === 'file') return json(llegirFitxer(e.parameter.id));
     return json({ ok: true, app: 'J&G' });
   } catch (err) {
     return json({ ok: false, error: String(err) });
@@ -41,6 +45,15 @@ function doPost(e) {
     body = JSON.parse(e.postData.contents);
   } catch (err) {
     return json({ ok: false, retry: false, error: 'Petició no vàlida' });
+  }
+
+  // Accions dels nuvis
+  if (body.action === 'checkAdmin') {
+    return json(comprovarPwd(body.password) ? { ok: true } : { ok: false, error: 'password' });
+  }
+  if (body.action === 'delete') {
+    if (!comprovarPwd(body.password)) return json({ ok: false, error: 'password' });
+    return json(esborrar(body.ids));
   }
 
   if (!body.data || !body.type) {
@@ -197,6 +210,56 @@ function escriureCache(llista) {
 
 function esborrarCache() {
   CacheService.getScriptCache().remove(CACHE_KEY + '_n');
+}
+
+// ------------------------------------------------------------
+// NUVIS: contrasenya i esborrar (van a la paperera, 30 dies)
+// ------------------------------------------------------------
+function comprovarPwd(pwd) {
+  const ok = typeof pwd === 'string' && pwd === ADMIN_PASSWORD &&
+    ADMIN_PASSWORD !== 'canvia-aquesta-contrasenya';
+  if (!ok) Utilities.sleep(1500); // fa més lent provar contrasenyes
+  return ok;
+}
+
+function esDeLaCarpeta(file) {
+  const pares = file.getParents();
+  while (pares.hasNext()) {
+    if (pares.next().getId() === FOLDER_ID) return true;
+  }
+  return false;
+}
+
+function esborrar(ids) {
+  const fets = [];
+  (Array.isArray(ids) ? ids : []).slice(0, 500).forEach(function (id) {
+    try {
+      const f = DriveApp.getFileById(String(id));
+      if (esDeLaCarpeta(f)) {
+        f.setTrashed(true);
+        fets.push(String(id));
+      }
+    } catch (err) {
+      // ja no existeix
+    }
+  });
+  esborrarCache();
+  return { ok: true, deleted: fets };
+}
+
+// ------------------------------------------------------------
+// DESCARREGAR un fitxer (per a la descàrrega múltiple de l'app)
+// ------------------------------------------------------------
+function llegirFitxer(id) {
+  const f = DriveApp.getFileById(String(id || ''));
+  if (!esDeLaCarpeta(f) || f.isTrashed()) return { ok: false, error: 'No trobat' };
+  const blob = f.getBlob();
+  return {
+    ok: true,
+    name: f.getName(),
+    type: f.getMimeType(),
+    data: Utilities.base64Encode(blob.getBytes())
+  };
 }
 
 // ------------------------------------------------------------
